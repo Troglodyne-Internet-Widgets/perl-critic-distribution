@@ -10,6 +10,10 @@ what the collectors return on disk, keyed by the stat of each file.  Read
 `lib/Perl/Critic/Distribution.pm`, whose POD is the contract, and then
 `t/main.t`.
 
+`lib/Perl/Critic/Distribution/PPI.pm` holds the questions about a PPI document
+that more than one policy asks, such as the package of an element.  Its tests
+are in `t/Perl-Critic-Distribution-PPI.t`.
+
 ## Read the code before you change it
 
 Before you answer a question about the code here, look for something in it, or
@@ -36,6 +40,7 @@ if you raise or lower the floor, change the profile as well as the `use` lines.
 | | |
 |---|---|
 | `perldoc Perl::Critic::Distribution` | what this is for and how a policy uses it |
+| `perldoc Perl::Critic::Distribution::PPI` | the PPI helpers that policies share |
 | `.perlcriticrc` | the policies, which are the house style made enforceable |
 | `Changes` | what changed and when, per release |
 | `dist.ini` | the build, and what has to be installed to run it |
