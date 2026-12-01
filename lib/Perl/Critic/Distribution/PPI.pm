@@ -19,6 +19,7 @@ our @EXPORT_OK = qw{ packages_in package_at passes_value_on };
 
     use Perl::Critic::Distribution::PPI qw{ packages_in package_at passes_value_on };
 
+    my ( $doc, $sub, $word );    # a PPI::Document, a sub statement and a word of it
     my $packages = packages_in($doc);
     my $full     = package_at( $sub, $packages ) . q{::} . $sub->name;
 
@@ -40,8 +41,11 @@ Nothing is exported unless it is named.
 
     my $packages = packages_in($doc);
 
-The C<package> statements of a document, in order, as an array reference, for
-L</package_at>.  A document is searched once, and not once for each element.
+The C<package> statements of a document, in order, for L</package_at>.  A
+document is searched once, and not once for each element.
+
+Returns an ArrayRef of PPI::Statement::Package, which is empty when the
+document has none.
 
 =cut
 
@@ -56,6 +60,8 @@ sub packages_in {
 
 The package that an element is in: that of the block of a C<package NAME { }>
 around it, or else that of the last C<package NAME;> before it, or C<main>.
+
+Returns a Str, the name of the package.
 
 =cut
 
@@ -85,9 +91,11 @@ sub package_at {
 Whether the value of a statement is the value of the block that holds it: it
 is the last statement of a block that is not that of an C<if>, a loop or the
 like, nor the file.  So the last statement of a sub, a C<do>, an C<eval> or a
-C<map> passes its value on.  Returns that block, so that a caller can see
-whether it is a C<do> or an C<eval> whose own value then needs following, or
-false.
+C<map> passes its value on.
+
+Returns the PPI::Structure::Block that takes the value, so that a caller can
+see whether it is a C<do> or an C<eval> whose own value then needs following,
+or 0 when the statement passes its value nowhere.
 
 =cut
 
