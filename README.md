@@ -4,7 +4,7 @@ Perl::Critic::Distribution - Parse a distribution once, for every policy that ne
 
 # VERSION
 
-version 0.003
+version 0.004
 
 # SYNOPSIS
 
@@ -154,10 +154,11 @@ in it.  So a file in `t/lib` is in `t/`, not in a distribution whose root is
 `t/`.  With no such directory anywhere above, the root is the directory that
 holds the nearest `bin/`, `lib/`, `t/` or `xt/` that the file is in.
 
-A module in `blib/lib` of a root is in `lib/` of that root.  ExtUtils::MakeMaker
-and Module::Build copy `lib/` there, and the tests of a build, such as the
-author test of Perl::Critic, read that copy.  Nothing else in `blib/` is in
-any part.
+A module in `blib/lib` of a root is in `lib/` of that root, and a program in
+`blib/script` is in `bin/`.  ExtUtils::MakeMaker and Module::Build copy
+`lib/` and the programs of the distribution there, and the tests of a build,
+such as the author test of Perl::Critic, read those copies.  Nothing else in
+`blib/` is in any part.
 
 Returns a list of two Str, the root and the part, or an empty list when the
 file is in none of the parts.
