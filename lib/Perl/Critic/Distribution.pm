@@ -26,6 +26,7 @@ use List::Util             ();
 use IO::Compress::Gzip     ();
 use IO::Uncompress::Gunzip ();
 use PPI                    ();
+use Scalar::Util           ();
 use Time::HiRes            ();
 
 use Perl::Critic::Utils qw{ all_perl_files };
@@ -116,11 +117,27 @@ A cache that cannot be read, does not parse, or cannot be written is ignored,
 and the distribution is read as though there were none.  A check never fails
 because of the cache.
 
+=head2 A FILE THAT IS OPEN IN AN EDITOR
+
+An editor checks the text in its buffer, which can differ from the file on
+disk.  It parses that text once, into the document that Perl::Critic checks.
+Give that document to L</use_document> before the check.  Then the collectors
+read that document for that file, and nothing parses the file again from disk.
+
+What the collectors return for such a document stays in the process.  It is
+not written to the cache, because the stamp of the file on disk does not
+describe it.  The cache keeps what it had for the file, and the other files of
+the distribution come from the cache as before.  So a check of a buffer
+writes the cache only when another file changed on disk.  For the same reason,
+C<keep> does not write the cache while a document is in use for a file of the
+distribution.
+
 =head2 CAVEATS
 
 A distribution is read once per process for each set of collectors.  A file
-that is edited after that is not seen again in that process.  L</THE CACHE ON
-DISK> is how the next process sees it.
+that is edited after that is not seen again in that process, until the next
+call of L</use_document> makes each distribution compare the stamps of its
+files again.  L</THE CACHE ON DISK> is how the next process sees it.
 
 Two policies that pass different C<cache_dir> values to C<for_file> get two
 objects, and so two parses.  Leave C<cache_dir> to its default, or give each
@@ -136,6 +153,14 @@ our %FOR;
 # The collectors registered in this process, by name.  our for the same
 # reason.
 our %COLLECTORS;
+
+# What use_document was given, by the absolute path of the file: the content,
+# its stamp, and the PPI::Document once it is parsed.  our for the same
+# reason.
+our %DOCUMENT;
+
+# Counts the documents given to use_document, so that each has a stamp of its own.
+my $documents_given = 0;
 
 Readonly::Array my @AREAS => qw{ bin lib t xt };
 
@@ -179,7 +204,11 @@ my $write_cache = sub {
     my ($self) = @_;
 
     my $path = $self->$cache_path() or return;
-    my $json = Cpanel::JSON::XS->new->canonical->encode( { key => $cache_key->(), root => $self->{root}, files => $self->{files}, stash => $self->{stash} } );
+
+    # A file read from a document is written as it was on disk, or not at all.
+    my $held  = $self->{files};
+    my %files = ( ( map { $_ => $held->{$_} } grep { !$held->{$_}{from_document} } keys %$held ), %{ $self->{saved} } );
+    my $json  = Cpanel::JSON::XS->new->canonical->encode( { key => $cache_key->(), root => $self->{root}, files => \%files, stash => $self->{saved_stash} } );
 
     # The root goes in the gzip header too, so that the pruning below can read
     # it without decompressing the file.
@@ -224,7 +253,7 @@ my $refresh = sub {
     # file, in this process.
     return if $self->{files} && !List::Util::any { ( $self->{current}{$_} // q{} ) ne $COLLECTORS{$_}{version} } keys %COLLECTORS;
 
-    my $cache = $self->{files} ? { files => $self->{files}, stash => $self->{stash} } : {};
+    my $cache = $self->{files} ? { files => $self->{files} } : {};
     if ( !$self->{files} && ( my $path = $self->$cache_path() ) ) {
 
         # A cache that is not there fails to read, like one that is unreadable.
@@ -237,48 +266,77 @@ my $refresh = sub {
     }
 
     my $cached = $cache->{files} // {};
-    my %now;
+    my $saved  = $self->{saved}  // {};
+    my ( %now, %saved_now );
     my $changed = 0;
 
+    my @files;
     foreach my $area (@AREAS) {
         my $path = File::Spec->catdir( $self->{root}, $area );
-        next if !-d $path;
+        push @files, map { [ $_, $area ] } sort( all_perl_files($path) ) if -d $path;
+    }
 
-        foreach my $file ( sort( all_perl_files($path) ) ) {
-            my $stamp = $self->stamp($file) // next;
+    # A document for a file that is not on disk yet, such as a new buffer.
+    foreach my $file ( sort keys %DOCUMENT ) {
+        next if -e $file;
+        my ( $root, $area ) = $self->root_of($file);
+        push @files, [ $file, $area ] if defined $root && $root eq $self->{root};
+    }
 
-            my $entry = $cached->{$file};
-            if ( ref $entry ne 'HASH' || ( $entry->{stamp} // q{} ) ne $stamp || ref $entry->{collected} ne 'HASH' ) {
-                $entry   = { stamp => $stamp, area => $area, collected => {} };
-                $changed = 1;
-            }
+    foreach my $found (@files) {
+        my ( $file, $area ) = @$found;
+        my $document = $DOCUMENT{$file};
+        my $stamp    = $document ? $document->{stamp} : $self->stamp($file) // next;
 
-            # The collectors that have nothing for this file, at their version.
-            my @needed = grep {
-                my $held = $entry->{collected}{$_};
-                !( ref $held eq 'HASH' && exists $held->{data} && ( $held->{version} // q{} ) eq $COLLECTORS{$_}{version} )
-            } sort keys %COLLECTORS;
-
-            if (@needed) {
-
-                # Not kept, so a file that PPI cannot read is tried again by
-                # the next process, as it would be with no cache.
-                my $ppi = PPI::Document->new($file) or next;
-                foreach my $name (@needed) {
-                    my $collector = $COLLECTORS{$name};
-                    $entry->{collected}{$name} = { version => $collector->{version}, data => $collector->{collect}->( $ppi, $file, $area ) };
-                }
-                $changed = 1;
-            }
-            $now{$file} = $entry;
+        # What this file was on disk, while a document stands in for it, so
+        # that the cache can go on holding it.  When the document is gone,
+        # that is what the file is again, if its stamp still says so.
+        my $entry     = $cached->{$file};
+        my $from_disk = ref $entry eq 'HASH' && !$entry->{from_document};
+        if ($document) {
+            $saved_now{$file} = $from_disk ? $entry : $saved->{$file};
+            delete $saved_now{$file} if !$saved_now{$file};
         }
+        elsif ( !$from_disk ) {
+            $entry = $saved->{$file};
+        }
+
+        if ( ref $entry ne 'HASH' || ( $entry->{stamp} // q{} ) ne $stamp || ref $entry->{collected} ne 'HASH' ) {
+            $entry = { stamp => $stamp, area => $area, collected => {} };
+            $entry->{from_document} = 1 if $document;
+            $changed ||= !$document;
+        }
+
+        # The collectors that have nothing for this file, at their version.
+        my @needed = grep {
+            my $held = $entry->{collected}{$_};
+            !( ref $held eq 'HASH' && exists $held->{data} && ( $held->{version} // q{} ) eq $COLLECTORS{$_}{version} )
+        } sort keys %COLLECTORS;
+
+        if (@needed) {
+
+            # Not kept, so a file that PPI cannot read is tried again by
+            # the next process, as it would be with no cache.
+            my $ppi = $document ? ( $document->{ppi} //= PPI::Document->new( \$document->{source} ) ) : PPI::Document->new($file);
+            next if !$ppi;
+            foreach my $name (@needed) {
+                my $collector = $COLLECTORS{$name};
+                $entry->{collected}{$name} = { version => $collector->{version}, data => $collector->{collect}->( $ppi, $file, $area ) };
+            }
+            $changed ||= !$document;
+        }
+        $now{$file} = $entry;
     }
 
     # A file in the cache that is gone is a change too.
-    $changed ||= List::Util::any { !$now{$_} } keys %$cached;
+    $changed ||= List::Util::any { !$now{$_} && !( ref $cached->{$_} eq 'HASH' && $cached->{$_}{from_document} ) } keys %$cached;
 
-    $self->{files}   = \%now;
-    $self->{stash}   = ref $cache->{stash} eq 'HASH' ? $cache->{stash} : {};
+    $self->{files} = \%now;
+    $self->{saved} = \%saved_now;
+    if ( !$self->{saved_stash} ) {
+        $self->{saved_stash} = ref $cache->{stash} eq 'HASH' ? $cache->{stash} : {};
+        $self->{stash}       = { %{ $self->{saved_stash} } };
+    }
     $self->{current} = { map { $_ => $COLLECTORS{$_}{version} } keys %COLLECTORS };
 
     $self->$write_cache() if $changed;
@@ -445,6 +503,52 @@ sub for_file {
     return $FOR{ join "\0", $root, $cache_dir // q{} } //= bless { root => $root, cache_dir => $cache_dir }, $class;
 }
 
+=head3 use_document
+
+    Perl::Critic::Distribution->use_document( $file, $ppi );
+    Perl::Critic::Distribution->use_document( $file, $source );
+    Perl::Critic::Distribution->use_document( $file, undef );
+
+Says what C<$file> holds now, in place of what is on disk: a
+L<PPI::Document>, or a string of Perl source, which is parsed when a collector
+first needs it.  An editor gives the document of its buffer, the one that
+Perl::Critic checks, so that the file is parsed once.  The file need not
+exist yet.  Undef forgets the document, and the file is read from disk again.
+See L</A FILE THAT IS OPEN IN AN EDITOR>.
+
+It holds for every distribution of this process until it is replaced or
+forgotten.  Each call makes each distribution compare the stamps of its files
+again, at its next C<collected>, C<area_of>, C<stamp_of> or C<stash>.  Only
+the files whose stamp changed, and the file of the document, are read again.
+
+Dies when C<$file> is undef, or when C<$content> is a reference to anything
+but a PPI::Document.
+
+Returns Str, the absolute path of the file, by which C<collected> keys it.
+Returns undef, and keeps nothing, when the directory of C<$file> does not
+exist, since no distribution holds such a file.
+
+=cut
+
+sub use_document {
+    my ( $class, $file, $content ) = @_;
+
+    die "use_document needs the name of a file\n" if !defined $file;
+    my $is_ppi = Scalar::Util::blessed($content) && $content->isa('PPI::Document');
+    die "The content of $file must be a PPI::Document or a string of source\n" if ref $content && !$is_ppi;
+
+    my $path = Cwd::abs_path($file) // return;
+    if ( defined $content ) {
+        $DOCUMENT{$path} = { stamp => 'document:' . ++$documents_given, ( $is_ppi ? 'ppi' : 'source' ) => $content };
+    }
+    else {
+        delete $DOCUMENT{$path};
+    }
+
+    delete $_->{current} for values %FOR;
+    return $path;
+}
+
 =head3 root
 
 The root directory of the distribution.
@@ -507,7 +611,9 @@ sub area_of {
 
 The stamp, as C<stamp> makes it, that a file had when the distribution was
 read.  A policy that keeps derived data in its C<stash> can compare it, to
-tell which files changed.
+tell which files changed.  For a file that was read from a document given to
+L</use_document>, it is a stamp of that document, which changes with each
+call of C<use_document> and is never the stamp of a file.
 
 Returns Str, or undef for a file that it did not read.
 
@@ -552,11 +658,13 @@ sub stash {
 
     $dist->keep( $name, $data );
 
-Keeps C<$data> as the stash of C<$name>, and writes the cache.  Dies on a name
-that is not registered.
+Keeps C<$data> as the stash of C<$name>, and writes the cache.  While a
+document from L</use_document> stands in for a file of the distribution, the
+stash is kept in this process only, and the cache is not written.  Dies on a
+name that is not registered.
 
 Returns Bool, true if the cache was written, which is never when there is no
-cache directory.
+cache directory, nor while a document stands in for a file.
 
 =cut
 
@@ -566,7 +674,13 @@ sub keep {
     die "No collector is registered as $name\n" if !$COLLECTORS{$name};
     $self->$refresh();
 
-    $self->{stash}{$name} = { version => $COLLECTORS{$name}{version}, data => $data };
+    my $kept = { version => $COLLECTORS{$name}{version}, data => $data };
+    $self->{stash}{$name} = $kept;
+
+    # A stash can be worked out from a document, so it stays in this process.
+    return 0 if List::Util::any { $_->{from_document} } values %{ $self->{files} };
+
+    $self->{saved_stash}{$name} = $kept;
     return $self->$write_cache();
 }
 
