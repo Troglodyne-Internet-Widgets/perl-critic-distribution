@@ -4,7 +4,7 @@ Perl::Critic::Distribution - Parse a distribution once, for every policy that ne
 
 # VERSION
 
-version 0.005
+version 0.006
 
 # SYNOPSIS
 
@@ -94,11 +94,27 @@ A cache that cannot be read, does not parse, or cannot be written is ignored,
 and the distribution is read as though there were none.  A check never fails
 because of the cache.
 
+## A FILE THAT IS OPEN IN AN EDITOR
+
+An editor checks the text in its buffer, which can differ from the file on
+disk.  It parses that text once, into the document that Perl::Critic checks.
+Give that document to ["use\_document"](#use_document) before the check.  Then the collectors
+read that document for that file, and nothing parses the file again from disk.
+
+What the collectors return for such a document stays in the process.  It is
+not written to the cache, because the stamp of the file on disk does not
+describe it.  The cache keeps what it had for the file, and the other files of
+the distribution come from the cache as before.  So a check of a buffer
+writes the cache only when another file changed on disk.  For the same reason,
+`keep` does not write the cache while a document is in use for a file of the
+distribution.
+
 ## CAVEATS
 
 A distribution is read once per process for each set of collectors.  A file
-that is edited after that is not seen again in that process.  ["THE CACHE ON
-DISK"](#the-cache-on-disk) is how the next process sees it.
+that is edited after that is not seen again in that process, until the next
+call of ["use\_document"](#use_document) makes each distribution compare the stamps of its
+files again.  ["THE CACHE ON DISK"](#the-cache-on-disk) is how the next process sees it.
 
 Two policies that pass different `cache_dir` values to `for_file` get two
 objects, and so two parses.  Leave `cache_dir` to its default, or give each
@@ -193,7 +209,35 @@ object for the life of the process.
 and passes on what it got.  With `cache`, a false value keeps no cache, and
 an empty `cache_dir` means `default_cache_dir`.
 
-Returns Perl::Critic::Distribution, or undef for a file in no distribution.
+Returns a Perl::Critic::Distribution object, or undef for a file in no
+distribution.
+
+### use\_document
+
+```perl
+Perl::Critic::Distribution->use_document( $file, $ppi );
+Perl::Critic::Distribution->use_document( $file, $source );
+Perl::Critic::Distribution->use_document( $file, undef );
+```
+
+Says what `$file` holds now, in place of what is on disk: a
+[PPI::Document](https://metacpan.org/pod/PPI%3A%3ADocument), or a string of Perl source, which is parsed when a collector
+first needs it.  An editor gives the document of its buffer, the one that
+Perl::Critic checks, so that the file is parsed once.  The file need not
+exist yet.  Undef forgets the document, and the file is read from disk again.
+See ["A FILE THAT IS OPEN IN AN EDITOR"](#a-file-that-is-open-in-an-editor).
+
+It holds for every distribution of this process until it is replaced or
+forgotten.  Each call makes each distribution compare the stamps of its files
+again, at its next `collected`, `area_of`, `stamp_of` or `stash`.  Only
+the files whose stamp changed, and the file of the document, are read again.
+
+Dies when `$file` is undef, or when `$content` is a reference to anything
+but a PPI::Document.
+
+Returns Str, the absolute path of the file, by which `collected` keys it.
+Returns undef, and keeps nothing, when the directory of `$file` does not
+exist, since no distribution holds such a file.
 
 ### root
 
@@ -234,7 +278,9 @@ Returns Str, or undef for a file that it did not read.
 
 The stamp, as `stamp` makes it, that a file had when the distribution was
 read.  A policy that keeps derived data in its `stash` can compare it, to
-tell which files changed.
+tell which files changed.  For a file that was read from a document given to
+["use\_document"](#use_document), it is a stamp of that document, which changes with each
+call of `use_document` and is never the stamp of a file.
 
 Returns Str, or undef for a file that it did not read.
 
@@ -262,11 +308,13 @@ another version of the collector.
 $dist->keep( $name, $data );
 ```
 
-Keeps `$data` as the stash of `$name`, and writes the cache.  Dies on a name
-that is not registered.
+Keeps `$data` as the stash of `$name`, and writes the cache.  While a
+document from ["use\_document"](#use_document) stands in for a file of the distribution, the
+stash is kept in this process only, and the cache is not written.  Dies on a
+name that is not registered.
 
 Returns Bool, true if the cache was written, which is never when there is no
-cache directory.
+cache directory, nor while a document stands in for a file.
 
 ## FOR POLICIES
 
