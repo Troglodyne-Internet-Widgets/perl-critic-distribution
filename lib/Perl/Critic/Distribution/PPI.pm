@@ -93,9 +93,9 @@ is the last statement of a block that is not that of an C<if>, a loop or the
 like, nor the file.  So the last statement of a sub, a C<do>, an C<eval> or a
 C<map> passes its value on.
 
-Returns the PPI::Structure::Block that takes the value, so that a caller can
-see whether it is a C<do> or an C<eval> whose own value then needs following,
-or 0 when the statement passes its value nowhere.
+Returns a PPI::Structure::Block object or Int: the block that takes the value,
+or 0 when the statement passes its value nowhere.  A caller can see from the
+block whether it is a C<do> or an C<eval> whose own value then needs following.
 
 =cut
 

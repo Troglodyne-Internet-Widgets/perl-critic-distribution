@@ -484,7 +484,8 @@ C<cache> is for a policy that takes the parameters of C<policy_parameters>,
 and passes on what it got.  With C<cache>, a false value keeps no cache, and
 an empty C<cache_dir> means C<default_cache_dir>.
 
-Returns Perl::Critic::Distribution, or undef for a file in no distribution.
+Returns a Perl::Critic::Distribution object, or undef for a file in no
+distribution.
 
 =cut
 
