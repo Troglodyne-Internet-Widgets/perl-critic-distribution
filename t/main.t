@@ -101,7 +101,7 @@ subtest 'root_of and for_file' => sub {
     write_file( "$root/blib/arch/auto/x.pl",    "1;\n" );
     is_deeply( [ $D->root_of("$root/blib/lib/Some/Thing.pm") ], [ $root, 'lib' ], 'a module that the build copied to blib/lib is in lib' );
     is_deeply( [ $D->root_of("$root/blib/script/run") ],        [ $root, 'bin' ], 'a program that the build copied to blib/script is in bin' );
-    is_deeply( [ $D->root_of("$root/blib/arch/auto/x.pl") ],    [],               'and nothing else in blib is in a part' );
+    is_deeply( [ $D->root_of("$root/blib/arch/auto/x.pl") ],    [], 'and nothing else in blib is in a part' );
 
     my $loose = Cwd::abs_path( tempdir( CLEANUP => 1 ) );
     make_path("$loose/lib");
@@ -291,6 +291,91 @@ subtest 'stash and keep' => sub {
     {
         local %Perl::Critic::Distribution::FOR;
         is( $D->for_file( "$root/lib/Some.pm", cache_dir => $cache )->stash('one'), undef, 'and another version of the collector does not' );
+    }
+};
+
+# The stamp of the one cache in a directory, to tell whether it was written.
+# A write replaces the file, so its inode changes even when its bytes do not.
+sub cache_stamp {
+    my ($dir)  = @_;
+    my ($file) = glob("$dir/*.json.gz");
+    return $file ? $D->stamp($file) : undef;
+}
+
+subtest 'use_document' => sub {
+    local %Perl::Critic::Distribution::COLLECTORS;
+    local %Perl::Critic::Distribution::DOCUMENT;
+    my $root  = dist();
+    my $cache = tempdir( CLEANUP => 1 );
+    my $file  = "$root/lib/Some.pm";
+    my $one   = counter('one');
+    counter('two');
+    {
+        local %Perl::Critic::Distribution::FOR;
+        $D->for_file( $file, cache_dir => $cache )->collected('one');
+    }
+    my $written = cache_stamp($cache);
+
+    like( exception { $D->use_document( undef, 'sub x { 1 }' ) },   qr/needs[ ]the[ ]name/xs,              'a document needs the name of its file' );
+    like( exception { $D->use_document( $file, ['sub x { 1 }'] ) }, qr/PPI::Document[ ]or[ ]a[ ]string/xs, 'and content that is a document or a string' );
+    is( $D->use_document( "$root/lib/../lib/Some.pm", undef ),         $file, 'and returns the absolute path that collected keys it by' );
+    is( $D->use_document( '/bogus/dir/Some.pm',       'sub x { 1 }' ), undef, 'or nothing for a file whose directory is not there' );
+    is_deeply( \%Perl::Critic::Distribution::DOCUMENT, {}, 'and keeps nothing for it' );
+
+    my $buffer = PPI::Document->new( \"package Some;\nsub go { 1 }\nsub typed { 2 }\n1;\n" );
+    $D->use_document( $file, $buffer );
+    {
+        local %Perl::Critic::Distribution::FOR;
+        my $calls = $one->{calls};
+        my $dist  = $D->for_file( $file, cache_dir => $cache );
+        my $got   = $dist->collected('one');
+        is_deeply( $got->{$file}{subs}, [qw{go typed}], 'the collectors read the document, not the file on disk' );
+        is( $one->{calls} - $calls, 1,                              'and nothing else, since every other file comes from the cache' );
+        is( $one->{docs}{$file},    Scalar::Util::refaddr($buffer), 'handed the document itself, so the file is not parsed again' );
+        is( cache_stamp($cache),    $written,                       'and the cache is not written for it' );
+        like( $dist->stamp_of($file), qr/\Adocument:/xs, 'its stamp is the stamp of the document, which no file has' );
+
+        ok( !$dist->keep( one => { from => 'buffer' } ), 'keep does not write the cache while a document is in use' );
+        is_deeply( $dist->stash('one'), { from => 'buffer' }, 'but this process has the stash' );
+        is( cache_stamp($cache), $written, 'and the cache is the same' );
+
+        $D->use_document( $file, "package Some;\nsub retyped { 3 }\n1;\n" );
+        is_deeply( $dist->collected('one')->{$file}{subs}, ['retyped'], 'a new document, as a string, is seen in the same process' );
+
+        write_file( "$root/lib/Some/Thing.pm", "package Some::Thing;\nsub it { 1 }\nsub new_on_disk { 2 }\n1;\n" );
+        $D->use_document( "$root/lib/Some/Fresh.pm", "package Some::Fresh;\nsub fresh { 1 }\n1;\n" );
+        $got = $dist->collected('one');
+        is_deeply( $got->{"$root/lib/Some/Thing.pm"}{subs}, [qw{it new_on_disk}],                 'and a call of use_document sees a file that changed on disk' );
+        is_deeply( $got->{"$root/lib/Some/Fresh.pm"},       { area => 'lib', subs => ['fresh'] }, 'and a document for a file that is not on disk yet is in the distribution' );
+        isnt( cache_stamp($cache), $written, 'the file that changed on disk is written to the cache' );
+
+        my ($gz) = glob("$cache/*.json.gz");
+        IO::Uncompress::Gunzip::gunzip( $gz => \my $json ) or die "$gz: $IO::Uncompress::Gunzip::GunzipError";
+        my $files = Cpanel::JSON::XS->new->decode($json)->{files};
+        is_deeply( [ grep { my $entry = $files->{$_}; $entry->{stamp} !~ m/\A\d/xs } sort keys %$files ], [], 'with no entry that a document made, only the stamps of files' );
+    }
+    {
+        local %Perl::Critic::Distribution::FOR;
+        local %Perl::Critic::Distribution::DOCUMENT;
+        my $calls = $one->{calls};
+        my $dist  = $D->for_file( $file, cache_dir => $cache );
+        my $got   = $dist->collected('one');
+        is_deeply( $got->{$file}{subs}, ['go'], 'the next process, with no document, has what the file holds on disk' );
+        is( $one->{calls}, $calls, 'from the cache, which kept the entry of the file on disk' );
+        ok( !exists $got->{"$root/lib/Some/Fresh.pm"}, 'and nothing of the file that only a document held' );
+        is( $dist->stash('one'), undef, 'nor the stash that was worked out from a document' );
+    }
+
+    $D->use_document( "$root/lib/Some/Fresh.pm", undef );
+    {
+        local %Perl::Critic::Distribution::FOR;
+        my $dist = $D->for_file( $file, cache_dir => $cache );
+        $dist->collected('one');
+        my $calls = $one->{calls};
+        $D->use_document( $file, undef );
+        is_deeply( $dist->collected('one')->{$file}{subs}, ['go'], 'a document that is forgotten leaves what is on disk' );
+        is( $one->{calls}, $calls, 'which the cache still had, so nothing is parsed' );
+        ok( $dist->keep( one => { from => 'disk' } ), 'and keep writes the cache again' );
     }
 };
 
