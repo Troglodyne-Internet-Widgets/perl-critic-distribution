@@ -16,6 +16,7 @@ use Test::Fatal qw{exception};
 use File::Path  qw{make_path};
 use File::Temp  qw{tempdir};
 use File::Slurper::Temp();
+use Config();
 use Cpanel::JSON::XS();
 use IO::Compress::Gzip();
 use IO::Uncompress::Gunzip();
@@ -107,6 +108,21 @@ subtest 'root_of and for_file' => sub {
     make_path("$loose/lib");
     write_file( "$loose/lib/Loose.pm", "package Loose;\n1;\n" );
     is_deeply( [ $D->root_of("$loose/lib/Loose.pm") ], [ $loose, 'lib' ], 'with no root marker, the directory that holds lib' );
+    {
+        local @Perl::Critic::Distribution::INSTALL_DIRS = ("$loose/lib");
+        is_deeply( [ $D->root_of("$loose/lib/Loose.pm") ], [], 'but none under a directory that perl installs to, where it would be the whole library' );
+    }
+    {
+        local @Perl::Critic::Distribution::INSTALL_DIRS = ();
+        local $ENV{PERL5LIB} = join $Config::Config{path_sep}, '/bogus', q{}, "$loose/lib";
+        is_deeply( [ $D->root_of("$loose/lib/Loose.pm") ], [], 'nor under a directory of PERL5LIB, where local::lib installs' );
+        local $ENV{PERL5LIB} = "$loose/li";
+        is_deeply( [ $D->root_of("$loose/lib/Loose.pm") ], [ $loose, 'lib' ], 'and a directory decides only for what is under it, not for each path that starts with its name' );
+
+        local $ENV{PERL5LIB} = "$loose/lib";
+        write_file( "$loose/.git", "gitdir: /bogus\n" );
+        is_deeply( [ $D->root_of("$loose/lib/Loose.pm") ], [ $loose, 'lib' ], 'a root marker keeps its root, so a checkout in PERL5LIB is still a distribution' );
+    }
 
     my $dist = $D->for_file( "$root/lib/Some.pm", cache_dir => undef );
     is( $dist->root,                                         $root, 'for_file finds the root' );

@@ -13,6 +13,7 @@ use re '/aa';
 
 use Readonly;
 
+use Config                 ();
 use Cwd                    ();
 use Cpanel::JSON::XS       ();
 use File::Basename         ();
@@ -158,6 +159,10 @@ our %COLLECTORS;
 # its stamp, and the PPI::Document once it is parsed.  our for the same
 # reason.
 our %DOCUMENT;
+
+# The directories that perl installs modules to.  our, so that a test can
+# name a directory of its own.
+our @INSTALL_DIRS = grep { ( $_ // q{} ) ne q{} } @Config::Config{qw{ privlibexp archlibexp sitelibexp sitearchexp vendorlibexp vendorarchexp }};
 
 # Counts the documents given to use_document, so that each has a stamp of its own.
 my $documents_given = 0;
@@ -409,6 +414,14 @@ in it.  So a file in F<t/lib> is in F<t/>, not in a distribution whose root is
 F<t/>.  With no such directory anywhere above, the root is the directory that
 holds the nearest F<bin/>, F<lib/>, F<t/> or F<xt/> that the file is in.
 
+A file with no such directory above it is in no distribution if it is under a
+directory of installed modules.  These are the directories that Perl installs
+to, as L<Config> names them, and each directory of C<PERL5LIB>, where
+L<local::lib> installs.  Without this rule, the root of an installed module is
+the directory that holds the whole library, and a check of the module parses
+every module installed there.  A checkout in C<PERL5LIB> needs a root marker,
+such as F<.git>, to keep its root.
+
 A module in F<blib/lib> of a root is in F<lib/> of that root, and a program in
 F<blib/script> is in F<bin/>.  ExtUtils::MakeMaker and Module::Build copy
 F<lib/> and the programs of the distribution there, and the tests of a build,
@@ -416,7 +429,7 @@ such as the author test of Perl::Critic, read those copies.  Nothing else in
 F<blib/> is in any part.
 
 Returns a list of two Str, the root and the part, or an empty list when the
-file is in none of the parts.
+file is in none of the parts, or in no distribution.
 
 =cut
 
@@ -447,6 +460,13 @@ sub root_of {
             return ( $ancestor, $area );
         }
         @fallback = ( $ancestor, $area ) if !@fallback && defined $area;
+    }
+
+    # Above an installed module, the fallback is the whole library.
+    my $separator = quotemeta $Config::Config{path_sep};
+    foreach my $dir ( grep { $_ ne q{} } @INSTALL_DIRS, split /$separator/xs, $ENV{PERL5LIB} // q{} ) {
+        my $real = Cwd::abs_path($dir) // next;
+        return if index( $path, File::Spec->catfile( $real, q{} ) ) == 0;
     }
     return @fallback;
 }
