@@ -163,6 +163,24 @@ subtest 'every collector, one parse per file' => sub {
     is( $one->{calls} + $two->{calls}, 10, 'without running the others again' );
 };
 
+subtest 'a refresh in the right-hand side of an assignment' => sub {
+    local %Perl::Critic::Distribution::FOR;
+    local %Perl::Critic::Distribution::COLLECTORS;
+    my $root = dist();
+    counter('one');
+
+    # A policy keeps what it builds from collected data this way, and a plain
+    # eval, because inside the block of exception the fault does not show.
+    my $dist = $D->for_file( "$root/lib/Some.pm", cache_dir => undef );
+    my %index_for;
+    my $died = eval {
+        $index_for{$root} //= do { $dist->collected('one'); { built => 1 } };
+        1;
+    } ? undef : $@;
+    is( $died, undef, 'leaves the target of the assignment writable' );
+    is_deeply( $index_for{$root}, { built => 1 }, 'which then holds what the right-hand side gave' );
+};
+
 subtest 'the cache on disk' => sub {
     local %Perl::Critic::Distribution::COLLECTORS;
     my $root  = dist();
