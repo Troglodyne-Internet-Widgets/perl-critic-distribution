@@ -4,7 +4,7 @@ Perl::Critic::Distribution - Parse a distribution once, for every policy that ne
 
 # VERSION
 
-version 0.007
+version 0.008
 
 # SYNOPSIS
 
@@ -270,6 +270,63 @@ and again for a collector that registered after that.  Dies on a name that is
 not registered.
 
 Returns HashRef, from each file to what the collector returned for it.
+
+### load\_cache
+
+```perl
+my $loaded = $dist->load_cache();
+```
+
+Reads the cache on disk into this object, and marks nothing as current.  So
+the next `collected` still compares the stamp of each file, and collects each
+file that changed, as it does after a read of the cache.
+
+A worker that forks a child for each check calls this in the parent, so that
+no child reads the whole cache again.  What a child collects stays in the
+child, so a file that changed after the read is collected again by each child.
+The parent calls this again, for example after each check, to read what the
+children wrote to the cache.
+
+Does nothing on an object that refreshed in this process, because what it
+holds is then newer than the cache.
+
+Returns Bool: true when the cache was read, false when this object refreshed
+already or no cache could be read.
+
+### runner
+
+```perl
+Perl::Critic::Distribution->runner( sub { my ($jobs) = @_; ...; return \@results } );
+my $runner = Perl::Critic::Distribution->runner();
+```
+
+Sets, for this process, the sub that runs the collectors of a refresh, and
+returns the sub that is set.  Without an argument, returns the sub only.
+
+The sub gets an array of jobs.  Each job is a sub that takes no arguments and
+returns a hash of what each of its collectors returned, by name, or undef
+when PPI cannot parse its file.  The sub returns an array of what each job
+returned, in the order of the jobs, and dies when a job dies.
+
+The jobs change nothing outside themselves, and what they return is data that
+JSON can hold.  So a runner can run them at the same time in child
+processes, and send each result back to the parent.  A file that changed in an
+editor gets one job for each collector, so its collectors can run at the same
+time, on the one parse of the file that each child shares.
+
+The default is ["run\_serially"](#run_serially).
+
+Returns CodeRef, the runner.
+
+### run\_serially
+
+```perl
+my $results = Perl::Critic::Distribution::run_serially( \@jobs );
+```
+
+The default runner: runs each job in turn, in this process.
+
+Returns ArrayRef, what each job returned, in the order of the jobs.
 
 ### area\_of
 
