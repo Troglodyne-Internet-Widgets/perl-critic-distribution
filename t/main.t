@@ -18,6 +18,8 @@ use File::Temp  qw{tempdir};
 use File::Slurper::Temp();
 use Config();
 use Cpanel::JSON::XS();
+use IO::Pipe();
+use POSIX();
 use IO::Compress::Gzip();
 use IO::Uncompress::Gunzip();
 use Scalar::Util();
@@ -484,6 +486,123 @@ END
     my @in;
     $D->walk( PPI::Document->new( \'called()' ), sub { push @in, [ @_[ 1, 2 ] ] if $_[0]->isa('PPI::Token::Word') }, package => 'Some', sub => 'Some::it' );
     is_deeply( \@in, [ [qw{Some Some::it}] ], 'and the context of a fragment can be given' );
+};
+
+# Runs each job in a child process of its own, and reads its result back as
+# JSON, as a runner that runs them at the same time must.
+sub run_in_children {
+    my ($jobs) = @_;
+    my @running;
+    foreach my $job (@$jobs) {
+        my $pipe = IO::Pipe->new();
+        my $pid  = fork() // die "Cannot fork: $!";
+        if ( !$pid ) {
+            $pipe->writer();
+            print {$pipe} Cpanel::JSON::XS->new->allow_nonref->encode( scalar $job->() );
+            $pipe->close();
+            POSIX::_exit(0);
+        }
+        $pipe->reader();
+        push @running, [ $pid, $pipe ];
+    }
+    my @results;
+    foreach my $child (@running) {
+        my ( $pid, $pipe ) = @$child;
+        my $json = do { local $/; <$pipe> };
+        $pipe->close();
+        waitpid $pid, 0;
+        push @results, Cpanel::JSON::XS->new->allow_nonref->decode($json);
+    }
+    return \@results;
+}
+
+subtest 'runner' => sub {
+    local %Perl::Critic::Distribution::COLLECTORS;
+    local %Perl::Critic::Distribution::DOCUMENT;
+    local $Perl::Critic::Distribution::RUNNER = $Perl::Critic::Distribution::RUNNER;
+    my $root = dist();
+    my $one  = counter('one');
+    counter('two');
+
+    is( $D->runner(), \&Perl::Critic::Distribution::run_serially, 'the default runs the jobs in this process' );
+    like( exception { $D->runner('no') }, qr/code[ ]reference/xs, 'a runner must be code' );
+
+    my @sizes;
+    my $counting = sub {
+        my ($jobs) = @_;
+        push @sizes, scalar @$jobs;
+        return Perl::Critic::Distribution::run_serially($jobs);
+    };
+    is( $D->runner($counting), $counting, 'runner sets the runner, and returns it' );
+
+    my $serial;
+    {
+        local %Perl::Critic::Distribution::FOR;
+        my $dist = $D->for_file( "$root/lib/Some.pm", cache_dir => undef );
+        $serial = { one => $dist->collected('one'), two => $dist->collected('two') };
+        is_deeply( \@sizes, [5], 'a file on disk is one job, which runs every collector on one parse' );
+
+        $D->use_document( "$root/lib/Some.pm", PPI::Document->new( \"package Some;\nsub go { 1 }\n1;\n" ) );
+        $dist->collected('one');
+        is_deeply( \@sizes, [ 5, 2 ], 'and a document is a job for each collector, so its collectors can run at the same time' );
+        $D->use_document( "$root/lib/Some.pm", undef );
+    }
+
+    $D->runner( \&run_in_children );
+    {
+        local %Perl::Critic::Distribution::FOR;
+        my $calls = $one->{calls};
+        my $dist  = $D->for_file( "$root/lib/Some.pm", cache_dir => undef );
+        is_deeply( { one => $dist->collected('one'), two => $dist->collected('two') }, $serial, 'jobs run in child processes give what the jobs give in this one' );
+        is( $one->{calls}, $calls, 'and they did run in the children' );
+    }
+
+    $D->runner(
+        sub {
+            return [ map { undef } @{ $_[0] } ];
+        }
+    );
+    {
+        local %Perl::Critic::Distribution::FOR;
+        is_deeply( $D->for_file( "$root/lib/Some.pm", cache_dir => undef )->collected('one'), {}, 'a job that returns undef, as for a file that PPI cannot parse, leaves its file out' );
+    }
+
+    $D->runner( sub { die "no workers\n" } );
+    {
+        local %Perl::Critic::Distribution::FOR;
+        like( exception { $D->for_file( "$root/lib/Some.pm", cache_dir => undef )->collected('one') }, qr/no[ ]workers/xs, 'and collected dies when the runner dies' );
+    }
+};
+
+subtest 'load_cache' => sub {
+    local %Perl::Critic::Distribution::COLLECTORS;
+    my $root  = dist();
+    my $cache = tempdir( CLEANUP => 1 );
+    my $one   = counter('one');
+
+    {
+        local %Perl::Critic::Distribution::FOR;
+        ok( !$D->for_file( "$root/lib/Some.pm", cache_dir => $cache )->load_cache(), 'there is nothing to read before a cache is written' );
+    }
+    {
+        local %Perl::Critic::Distribution::FOR;
+        my $dist = $D->for_file( "$root/lib/Some.pm", cache_dir => $cache );
+        $dist->collected('one');
+        $dist->keep( one => { worked => 'out' } );
+    }
+
+    local %Perl::Critic::Distribution::FOR;
+    my $dist = $D->for_file( "$root/lib/Some.pm", cache_dir => $cache );
+    ok( $dist->load_cache(), 'a new process reads the cache' );
+    unlink glob("$cache/*.json.gz");
+
+    my $calls = $one->{calls};
+    write_file( "$root/lib/Some/Thing.pm", "package Some::Thing;\nsub it { 1 }\nsub more { 2 }\n1;\n" );
+    my $got = $dist->collected('one');
+    is( $one->{calls}, $calls + 1, 'and collected still compares the stamps, so it collects the file that changed, and only it' );
+    is_deeply( $got->{"$root/lib/Some/Thing.pm"}{subs}, [qw{it more}],       'and has its new data' );
+    is_deeply( $dist->stash('one'),                     { worked => 'out' }, 'and the stash that the cache held' );
+    ok( !$dist->load_cache(), 'an object that refreshed does not read the cache again' );
 };
 
 done_testing();
