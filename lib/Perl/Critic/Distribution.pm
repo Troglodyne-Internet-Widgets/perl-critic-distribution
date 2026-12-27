@@ -609,6 +609,32 @@ sub use_document {
     return $path;
 }
 
+=head3 document_of
+
+    my $ppi = Perl::Critic::Distribution->document_of($file);
+
+The L<PPI::Document> that C<use_document> holds for C<$file>.  A policy that
+checks a document can compare it with this one.  If they are the same object,
+the entry of C<$file> in C<collected> comes from that document, so the policy
+does not have to walk the document again.
+
+A document that C<use_document> got as a string has a PPI::Document only
+after a collector in this process parsed it.
+
+Returns InstanceOf["PPI::Document"], or undef when C<use_document> holds no
+document for C<$file>, or holds only its source.
+
+=cut
+
+sub document_of {
+    my ( $class, $file ) = @_;
+
+    my $path = defined $file ? Cwd::abs_path($file) : undef;
+    return if !defined $path;
+    my $document = $DOCUMENT{$path} or return;
+    return $document->{ppi};
+}
+
 =head3 root
 
 The root directory of the distribution.
