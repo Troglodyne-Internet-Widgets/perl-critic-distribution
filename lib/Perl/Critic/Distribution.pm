@@ -11,6 +11,7 @@ no autovivification;
 
 use re '/aa';
 
+use English qw{ -no_match_vars };
 use Readonly;
 
 use Config                 ();
@@ -614,7 +615,7 @@ sub use_document {
 
     my $path = Cwd::abs_path($file) // return;
     if ( defined $content ) {
-        $DOCUMENT{$path} = { stamp => join( q{:}, 'document', $$, $^T, ++$documents_given ), ( $is_ppi ? 'ppi' : 'source' ) => $content };
+        $DOCUMENT{$path} = { stamp => join( q{:}, 'document', $PROCESS_ID, $BASETIME, ++$documents_given ), ( $is_ppi ? 'ppi' : 'source' ) => $content };
     }
     else {
         delete $DOCUMENT{$path};
