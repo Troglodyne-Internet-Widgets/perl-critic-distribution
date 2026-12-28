@@ -341,7 +341,13 @@ subtest 'use_document' => sub {
     is_deeply( \%Perl::Critic::Distribution::DOCUMENT, {}, 'and keeps nothing for it' );
 
     my $buffer = PPI::Document->new( \"package Some;\nsub go { 1 }\nsub typed { 2 }\n1;\n" );
+    is( $D->document_of($file), undef, 'document_of gives nothing for a file with no document' );
+    is( $D->document_of(undef), undef, 'nor for no file' );
     $D->use_document( $file, $buffer );
+    is( $D->document_of("$root/lib/../lib/Some.pm"), $buffer, 'document_of gives the document that use_document holds, by any path of the file' );
+    $D->use_document( "$root/lib/Other.pm", 'sub other { 1 }' );
+    is( $D->document_of("$root/lib/Other.pm"), undef, 'and nothing for a document given as source that no collector parsed' );
+    $D->use_document( "$root/lib/Other.pm", undef );
     {
         local %Perl::Critic::Distribution::FOR;
         my $calls = $one->{calls};
