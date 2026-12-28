@@ -274,6 +274,19 @@ after a collector in this process parsed it.
 Returns InstanceOf\["PPI::Document"\], or undef when `use_document` holds no
 document for `$file`, or holds only its source.
 
+### has\_document
+
+```perl
+my $held = Perl::Critic::Distribution->has_document($file);
+```
+
+Whether `use_document` holds a document for `$file`, as a PPI::Document or
+as source.  The stamp of such a file is the stamp of its document, which no
+later process matches.  So a policy whose stash records stamps need not write
+the cache for a change to the entry of such a file alone.
+
+Returns Bool.
+
 ### root
 
 The root directory of the distribution.

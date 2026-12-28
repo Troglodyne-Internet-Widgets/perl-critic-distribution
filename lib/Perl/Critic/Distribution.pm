@@ -650,6 +650,26 @@ sub document_of {
     return $document->{ppi};
 }
 
+=head3 has_document
+
+    my $held = Perl::Critic::Distribution->has_document($file);
+
+Whether C<use_document> holds a document for C<$file>, as a PPI::Document or
+as source.  The stamp of such a file is the stamp of its document, which no
+later process matches.  So a policy whose stash records stamps need not write
+the cache for a change to the entry of such a file alone.
+
+Returns Bool.
+
+=cut
+
+sub has_document {
+    my ( $class, $file ) = @_;
+
+    my $path = defined $file ? Cwd::abs_path($file) : undef;
+    return !!( defined $path && $DOCUMENT{$path} );
+}
+
 =head3 root
 
 The root directory of the distribution.

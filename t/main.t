@@ -368,7 +368,12 @@ subtest 'use_document' => sub {
     is( $D->document_of("$root/lib/../lib/Some.pm"), $buffer, 'document_of gives the document that use_document holds, by any path of the file' );
     $D->use_document( "$root/lib/Other.pm", 'sub other { 1 }' );
     is( $D->document_of("$root/lib/Other.pm"), undef, 'and nothing for a document given as source that no collector parsed' );
+    ok( $D->has_document("$root/lib/../lib/Other.pm"), 'has_document is true for a document given as source, by any path of the file' );
+    ok( $D->has_document($file),                       'and for one given as a PPI::Document' );
+    ok( !$D->has_document("$root/lib/Some/Thing.pm"),  'and false for a file with no document' );
+    ok( !$D->has_document(undef),                      'and for no file' );
     $D->use_document( "$root/lib/Other.pm", undef );
+    ok( !$D->has_document("$root/lib/Other.pm"), 'and for a file whose document is forgotten' );
     {
         local %Perl::Critic::Distribution::FOR;
         my $calls = $one->{calls};
