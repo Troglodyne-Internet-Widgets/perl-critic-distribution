@@ -369,7 +369,10 @@ my $refresh = sub {
         $now{$file}{collected}{$_} = { version => $COLLECTORS{$_}{version}, data => $got->{$_} } for keys %$got;
         $changed ||= !$DOCUMENT{$file};
     }
-    delete @now{ keys %unread };
+
+    # One key at a time, because an empty slice here makes the target of a //=
+    # in the caller read-only.
+    delete $now{$_} for keys %unread;
 
     # A file in the cache that is gone is a change too.
     $changed ||= List::Util::any { !$now{$_} && !( ref $cached->{$_} eq 'HASH' && $cached->{$_}{from_document} ) } keys %$cached;
