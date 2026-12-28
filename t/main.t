@@ -57,9 +57,10 @@ sub counter {
     my ( $name, %opts ) = @_;
     my %seen = ( calls => 0, docs => {} );
     $D->register(
-        name    => $name,
-        version => $opts{version} // 1,
-        collect => sub {
+        name                => $name,
+        version             => $opts{version} // 1,
+        stash_checks_stamps => $opts{stash_checks_stamps},
+        collect             => sub {
             my ( $ppi, $file, $area ) = @_;
             $seen{calls}++;
             $seen{docs}{$file} = Scalar::Util::refaddr($ppi);
@@ -453,6 +454,38 @@ subtest 'collected_from' => sub {
     is( $dist->collected_from( one => $doc->( $outside, "$root/templates/x.pl" ) ), undef, 'nor for a file that the distribution does not read' );
 
     like( exception { $dist->collected_from( none => $doc->($buffer) ) }, qr/No[ ]collector[ ]is[ ]registered[ ]as[ ]none/xs, 'and it dies on a name that is not registered' );
+};
+
+subtest 'a stash that checks the stamps it was worked out from' => sub {
+    local %Perl::Critic::Distribution::COLLECTORS;
+    local %Perl::Critic::Distribution::DOCUMENT;
+    my $root  = dist();
+    my $cache = tempdir( CLEANUP => 1 );
+    my $file  = "$root/lib/Some.pm";
+    counter( 'checked', stash_checks_stamps => 1 );
+    counter('plain');
+
+    $D->use_document( $file, "package Some;\nsub typed { 2 }\n1;\n" );
+    {
+        local %Perl::Critic::Distribution::FOR;
+        my $dist = $D->for_file( $file, cache_dir => $cache );
+        my $seen = $dist->collected('checked');
+        is_deeply( $seen->{$file}{subs}, ['typed'], 'the collectors read the document' );
+
+        ok( !$dist->keep( plain => { from => 'buffer' } ), 'keep does not write the stash of a collector that does not check stamps' );
+        my $written = cache_stamp($cache);
+        ok( $dist->keep( checked => { stamp => $dist->stamp_of($file) } ), 'but writes the cache for one that does, while a document is in use' );
+        isnt( cache_stamp($cache), $written, 'so the cache on disk changed' );
+    }
+    {
+        local %Perl::Critic::Distribution::FOR;
+        local %Perl::Critic::Distribution::DOCUMENT;
+        my $dist = $D->for_file( $file, cache_dir => $cache );
+        like( $dist->stash('checked')->{stamp}, qr/\Adocument:/xs, 'the next process reads that stash, with the stamp of the document in it' );
+        is( $dist->stash('plain'), undef, 'and not the stash that was kept in the process only' );
+        is_deeply( $dist->collected('checked')->{$file}{subs}, ['go'], 'and what it collected for the file is what is on disk, not what the document held' );
+        unlike( $dist->stamp_of($file), qr/\Adocument:/xs, 'with the stamp of the file, which the stash does not match' );
+    }
 };
 
 subtest 'the cache of a root that is gone is removed' => sub {

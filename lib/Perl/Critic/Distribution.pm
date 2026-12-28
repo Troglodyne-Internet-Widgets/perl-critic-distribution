@@ -131,7 +131,9 @@ describe it.  The cache keeps what it had for the file, and the other files of
 the distribution come from the cache as before.  So a check of a buffer
 writes the cache only when another file changed on disk.  For the same reason,
 C<keep> does not write the cache while a document is in use for a file of the
-distribution.
+distribution.  A collector that registers with C<stash_checks_stamps> is the
+exception: its stash says which file stamps it came from, so the next process
+can tell which part to work out again.
 
 =head2 CAVEATS
 
@@ -405,6 +407,14 @@ with the L<PPI::Document>, the absolute path of the file, and C<bin>, C<lib>,
 C<t> or C<xt>.  It returns what that policy needs from the file, as data that
 JSON can hold.
 
+C<stash_checks_stamps>, when true, says that the stash of the collector
+records the stamp of each file that it was worked out from, as C<stamp_of>
+gives it, and that the policy works out again what was worked out from a
+stamp that has changed.  Then C<keep> writes that stash to the cache even
+while a document from L</use_document> stands in for a file.  The stamp of a
+document matches no file on disk, so the next process works that part out
+again from the file.  Without it, such a stash stays in the process.
+
 Registering a name again replaces it.  Dies on a missing name or a
 C<collect> that is not a code reference.
 
@@ -419,7 +429,7 @@ sub register {
     die "A collector needs a name\n"                            if ( $name // q{} ) eq q{};
     die "The collector $name needs collect, a code reference\n" if ref $opts{collect} ne 'CODE';
 
-    $COLLECTORS{$name} = { version => $opts{version} // q{}, collect => $opts{collect} };
+    $COLLECTORS{$name} = { version => $opts{version} // q{}, collect => $opts{collect}, stash_checks_stamps => !!$opts{stash_checks_stamps} };
     return $name;
 }
 
@@ -870,11 +880,13 @@ sub stash {
 
 Keeps C<$data> as the stash of C<$name>, and writes the cache.  While a
 document from L</use_document> stands in for a file of the distribution, the
-stash is kept in this process only, and the cache is not written.  Dies on a
-name that is not registered.
+stash is kept in this process only, and the cache is not written, unless the
+collector registered with C<stash_checks_stamps>.  The cache never holds what
+the collectors found in a document.  Dies on a name that is not registered.
 
 Returns Bool, true if the cache was written, which is never when there is no
-cache directory, nor while a document stands in for a file.
+cache directory, nor while a document stands in for a file and the collector
+does not check stamps.
 
 =cut
 
@@ -887,8 +899,9 @@ sub keep {
     my $kept = { version => $COLLECTORS{$name}{version}, data => $data };
     $self->{stash}{$name} = $kept;
 
-    # A stash can be worked out from a document, so it stays in this process.
-    return 0 if List::Util::any { $_->{from_document} } values %{ $self->{files} };
+    # A stash can be worked out from a document, so it stays in this process,
+    # unless its stamps say which parts came from one.
+    return 0 if !$COLLECTORS{$name}{stash_checks_stamps} && List::Util::any { $_->{from_document} } values %{ $self->{files} };
 
     $self->{saved_stash}{$name} = $kept;
     return $self->$write_cache();

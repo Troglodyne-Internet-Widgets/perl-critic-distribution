@@ -4,7 +4,7 @@ Perl::Critic::Distribution - Parse a distribution once, for every policy that ne
 
 # VERSION
 
-version 0.010
+version 0.011
 
 # SYNOPSIS
 
@@ -107,7 +107,9 @@ describe it.  The cache keeps what it had for the file, and the other files of
 the distribution come from the cache as before.  So a check of a buffer
 writes the cache only when another file changed on disk.  For the same reason,
 `keep` does not write the cache while a document is in use for a file of the
-distribution.
+distribution.  A collector that registers with `stash_checks_stamps` is the
+exception: its stash says which file stamps it came from, so the next process
+can tell which part to work out again.
 
 ## CAVEATS
 
@@ -136,6 +138,14 @@ policy does.  `collect` is called as `collect->( $ppi, $file, $area )`,
 with the [PPI::Document](https://metacpan.org/pod/PPI%3A%3ADocument), the absolute path of the file, and `bin`, `lib`,
 `t` or `xt`.  It returns what that policy needs from the file, as data that
 JSON can hold.
+
+`stash_checks_stamps`, when true, says that the stash of the collector
+records the stamp of each file that it was worked out from, as `stamp_of`
+gives it, and that the policy works out again what was worked out from a
+stamp that has changed.  Then `keep` writes that stash to the cache even
+while a document from ["use\_document"](#use_document) stands in for a file.  The stamp of a
+document matches no file on disk, so the next process works that part out
+again from the file.  Without it, such a stash stays in the process.
 
 Registering a name again replaces it.  Dies on a missing name or a
 `collect` that is not a code reference.
@@ -411,11 +421,13 @@ $dist->keep( $name, $data );
 
 Keeps `$data` as the stash of `$name`, and writes the cache.  While a
 document from ["use\_document"](#use_document) stands in for a file of the distribution, the
-stash is kept in this process only, and the cache is not written.  Dies on a
-name that is not registered.
+stash is kept in this process only, and the cache is not written, unless the
+collector registered with `stash_checks_stamps`.  The cache never holds what
+the collectors found in a document.  Dies on a name that is not registered.
 
 Returns Bool, true if the cache was written, which is never when there is no
-cache directory, nor while a document stands in for a file.
+cache directory, nor while a document stands in for a file and the collector
+does not check stamps.
 
 ## FOR POLICIES
 
