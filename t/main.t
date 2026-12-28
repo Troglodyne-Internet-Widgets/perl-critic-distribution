@@ -25,6 +25,8 @@ use IO::Uncompress::Gunzip();
 use Scalar::Util();
 use PPI();
 
+use Perl::Critic::Document();
+
 use Perl::Critic::Distribution;
 
 my $D = 'Perl::Critic::Distribution';
@@ -419,6 +421,38 @@ subtest 'use_document' => sub {
         is( $one->{calls}, $calls, 'which the cache still had, so nothing is parsed' );
         ok( $dist->keep( one => { from => 'disk' } ), 'and keep writes the cache again' );
     }
+};
+
+subtest 'collected_from' => sub {
+    local %Perl::Critic::Distribution::COLLECTORS;
+    local %Perl::Critic::Distribution::DOCUMENT;
+    local %Perl::Critic::Distribution::FOR;
+    my $root = dist();
+    my $file = "$root/lib/Some.pm";
+    my $one  = counter('one');
+    my $dist = $D->for_file( $file, cache_dir => tempdir( CLEANUP => 1 ) );
+    my $doc  = sub { return Perl::Critic::Document->new( -source => $_[0], '-filename-override' => $_[1] // $file ) };
+
+    my $buffer = PPI::Document->new( \"package Some;\nsub typed { 2 }\n1;\n" );
+    is( $dist->collected_from( one => $doc->($buffer) ), undef, 'nothing for a document when use_document holds none for its file' );
+    is_deeply( \%Perl::Critic::Distribution::DOCUMENT, {}, 'and the question leaves no document behind for the file' );
+
+    $D->use_document( "$root/lib/../lib/Some.pm", $buffer );
+    is_deeply( $dist->collected_from( one => $doc->($buffer) ), { area => 'lib', subs => ['typed'] }, 'what the collector found in the document that use_document holds' );
+    my $calls = $one->{calls};
+    $dist->collected_from( one => $doc->($buffer) );
+    is( $one->{calls}, $calls, 'and a second call collects nothing again' );
+
+    my $other = PPI::Document->new( \"package Some;\nsub typed { 2 }\n1;\n" );
+    is( $dist->collected_from( one => $doc->($other) ),                                    undef, 'nothing for another document of the same file, which the collector did not read' );
+    is( $dist->collected_from( one => $doc->( $buffer, "$root/lib/Some/Thing.pm" ) ),      undef, 'nor for the document under the name of another file' );
+    is( $dist->collected_from( one => Perl::Critic::Document->new( -source => $buffer ) ), undef, 'nor for a document with no file' );
+
+    my $outside = PPI::Document->new( \"1;\n" );
+    $D->use_document( "$root/templates/x.pl", $outside );
+    is( $dist->collected_from( one => $doc->( $outside, "$root/templates/x.pl" ) ), undef, 'nor for a file that the distribution does not read' );
+
+    like( exception { $dist->collected_from( none => $doc->($buffer) ) }, qr/No[ ]collector[ ]is[ ]registered[ ]as[ ]none/xs, 'and it dies on a name that is not registered' );
 };
 
 subtest 'the cache of a root that is gone is removed' => sub {
