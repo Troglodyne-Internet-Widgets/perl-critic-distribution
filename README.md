@@ -4,7 +4,7 @@ Perl::Critic::Distribution - Parse a distribution once, for every policy that ne
 
 # VERSION
 
-version 0.008
+version 0.009
 
 # SYNOPSIS
 
@@ -246,6 +246,23 @@ but a PPI::Document.
 Returns Str, the absolute path of the file, by which `collected` keys it.
 Returns undef, and keeps nothing, when the directory of `$file` does not
 exist, since no distribution holds such a file.
+
+### document\_of
+
+```perl
+my $ppi = Perl::Critic::Distribution->document_of($file);
+```
+
+The [PPI::Document](https://metacpan.org/pod/PPI%3A%3ADocument) that `use_document` holds for `$file`.  A policy that
+checks a document can compare it with this one.  If they are the same object,
+the entry of `$file` in `collected` comes from that document, so the policy
+does not have to walk the document again.
+
+A document that `use_document` got as a string has a PPI::Document only
+after a collector in this process parsed it.
+
+Returns InstanceOf\["PPI::Document"\], or undef when `use_document` holds no
+document for `$file`, or holds only its source.
 
 ### root
 
