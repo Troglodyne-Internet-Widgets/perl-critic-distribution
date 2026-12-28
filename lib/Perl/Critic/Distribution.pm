@@ -677,6 +677,39 @@ sub collected {
     return { map { $_ => $files->{$_}{collected}{$name}{data} } keys %$files };
 }
 
+=head3 collected_from
+
+    my $found = $dist->collected_from( $name, $doc );
+
+What the collector C<$name> returned for the file of a
+L<Perl::Critic::Document>, when the PPI document of C<$doc> is the one that
+L</use_document> holds for that file.  Then the entry comes from that
+document, and a policy that checks C<$doc> does not have to walk it again.
+See L</A FILE THAT IS OPEN IN AN EDITOR>.
+
+Only the entry of that file is looked up, so it costs less than
+C<collected>.  Dies on a name that is not registered.
+
+Returns Any, the entry, or undef when C<use_document> holds another document
+or none for the file, when C<$doc> has no file, or when the distribution does
+not read the file.
+
+=cut
+
+sub collected_from {
+    my ( $self, $name, $doc ) = @_;
+
+    die "No collector is registered as $name\n" if !$COLLECTORS{$name};
+    my $file = $doc->filename()     // return;
+    my $path = Cwd::abs_path($file) // return;
+    my $held = $DOCUMENT{$path}{ppi} or return;
+    return if Scalar::Util::refaddr($held) != Scalar::Util::refaddr( $doc->ppi_document() );
+
+    $self->$refresh();
+    my $entry = $self->{files}{$path} or return;
+    return $entry->{collected}{$name}{data};
+}
+
 =head3 load_cache
 
     my $loaded = $dist->load_cache();

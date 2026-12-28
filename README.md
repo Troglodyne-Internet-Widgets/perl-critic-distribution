@@ -4,7 +4,7 @@ Perl::Critic::Distribution - Parse a distribution once, for every policy that ne
 
 # VERSION
 
-version 0.009
+version 0.010
 
 # SYNOPSIS
 
@@ -287,6 +287,25 @@ and again for a collector that registered after that.  Dies on a name that is
 not registered.
 
 Returns HashRef, from each file to what the collector returned for it.
+
+### collected\_from
+
+```perl
+my $found = $dist->collected_from( $name, $doc );
+```
+
+What the collector `$name` returned for the file of a
+[Perl::Critic::Document](https://metacpan.org/pod/Perl%3A%3ACritic%3A%3ADocument), when the PPI document of `$doc` is the one that
+["use\_document"](#use_document) holds for that file.  Then the entry comes from that
+document, and a policy that checks `$doc` does not have to walk it again.
+See ["A FILE THAT IS OPEN IN AN EDITOR"](#a-file-that-is-open-in-an-editor).
+
+Only the entry of that file is looked up, so it costs less than
+`collected`.  Dies on a name that is not registered.
+
+Returns Any, the entry, or undef when `use_document` holds another document
+or none for the file, when `$doc` has no file, or when the distribution does
+not read the file.
 
 ### load\_cache
 
