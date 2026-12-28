@@ -171,6 +171,8 @@ our @INSTALL_DIRS = grep { ( $_ // q{} ) ne q{} } @Config::Config{qw{ privlibexp
 our $RUNNER = \&run_serially;
 
 # Counts the documents given to use_document, so that each has a stamp of its own.
+# The stamp also names the process, since a stash with such stamps in it can
+# reach the cache, and the next process counts from zero.
 my $documents_given = 0;
 
 Readonly::Array my @AREAS => qw{ bin lib t xt };
@@ -612,7 +614,7 @@ sub use_document {
 
     my $path = Cwd::abs_path($file) // return;
     if ( defined $content ) {
-        $DOCUMENT{$path} = { stamp => 'document:' . ++$documents_given, ( $is_ppi ? 'ppi' : 'source' ) => $content };
+        $DOCUMENT{$path} = { stamp => join( q{:}, 'document', $$, $^T, ++$documents_given ), ( $is_ppi ? 'ppi' : 'source' ) => $content };
     }
     else {
         delete $DOCUMENT{$path};

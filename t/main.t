@@ -486,6 +486,19 @@ subtest 'a stash that checks the stamps it was worked out from' => sub {
         is_deeply( $dist->collected('checked')->{$file}{subs}, ['go'], 'and what it collected for the file is what is on disk, not what the document held' );
         unlike( $dist->stamp_of($file), qr/\Adocument:/xs, 'with the stamp of the file, which the stash does not match' );
     }
+
+    # A child is a process that starts from the same count of documents, so
+    # its next document is the one that would collide.
+    local %Perl::Critic::Distribution::FOR;
+    my $stamp = sub {
+        my ($source) = @_;
+        $D->use_document( $file, $source );
+        return $D->for_file( $file, cache_dir => $cache )->stamp_of($file);
+    };
+    my ($child) = @{ run_in_children( [ sub { return $stamp->('sub child { 1 }') } ] ) };
+    my $parent = $stamp->('sub parent { 1 }');
+    like( $parent, qr/\Adocument:/xs, 'a document has a stamp of its own' );
+    isnt( $child, $parent, 'and no document of another process has the stamp of a document of this one' );
 };
 
 subtest 'the cache of a root that is gone is removed' => sub {
